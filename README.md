@@ -11,7 +11,7 @@
 | 子 agent | 步数 | 每轮预算用完后只能输出报告，提示结束本轮 |
 | 子 agent | 读取 | 每轮可读的不同文件数达到上限后，不能读取更多文件，提示结束本轮 |
 | 子 agent | 写入 | 每轮可写的不同文件数达到上限后，只能继续修改已经写过的文件，提示结束本轮 |
-| Lead | 直接执行 | Lead 调用 `read`、`grep`、`glob`、`write`、`edit` 等工具会被拒绝，只允许读取用户明确引用的路径，可以运行 `tsc`、`build`、`test`、`git diff` 这类验证命令。调查和执行一律委派给 `subagent`，只读调查回结论与证据，执行任务交产物与自检 |
+| Lead | 直接执行 | Lead 仅可核对指定路径或子 agent 本轮读写过的文件，以及运行校验命令，其余查询和操作全部交给子 agent 处理 |
 | Lead | 步数 | 每轮预算用完后仅保留派发、消息、任务和汇报类工具，提示结束本轮 |
 | Lead | 每轮提醒 | 每轮第一步注入一条提醒，界面显示为上下文注入 |
 | Lead | sleep 轮询 | Lead 执行 `sleep` 或 `Start-Sleep` 会被拒绝 |
@@ -91,7 +91,7 @@ pnpm typecheck    # tsc --noEmit
 - 读：`read`、`grep`、`glob`。
 - 写：`write`、`edit`、`str_replace_editor`。
 - 委派：`subagent`、`subagent_fork`只受委派名前缀（`exec-` / `probe-`）和并发上限约束。
-- Lead 门禁：只拦 `read`、`grep`、`glob`、`write`、`edit`、`str_replace_editor`；唯一豁免是读取用户明确引用过的路径上的 `read`。
+- Lead 门禁：只拦 `read`、`grep`、`glob`、`write`、`edit`、`str_replace_editor`。
 
 ## 已知缺口
 
