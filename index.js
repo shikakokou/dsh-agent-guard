@@ -69,7 +69,7 @@ const COPY = {
     writeBudget: (used, limit) => `本轮已写 ${used} 个不同文件，达到该前缀每轮写入上限 ${limit} 个（下一轮自动重置）。本轮停止写文件，直接输出报告：已完成的改动 + 剩余文件清单，由上一级决定下一轮怎么继续。`,
     readBudget: (calls, files, callLimit, fileLimit) => `本轮只读预算：read/grep/glob 已用 ${calls} 次调用、read 已读 ${files} 个不同文件（上限 ${callLimit} 次 / ${fileLimit} 个文件，下一轮自动重置），本次调用将超过上限。本轮立即输出结论或报告阻塞，不要继续探索。`,
     readReminder: (step, calls, files, remaining) => `只读预算提醒（第 ${step} 步，已读 ${files} 个不同文件、调用 ${calls} 次，剩余 ${remaining} 步）：若仍在探索，停止并报告结论/证据/未决/阻塞点；若已在收尾，继续做到完成。`,
-    leadExecute: (tool, kind) => '你是 Lead：不直接执行任务（' + tool + '）。查信息/看代码 → 委派给 subagent 做只读调查；改代码/写文件 → 委派给 subagent 做执行任务（要产物与自检）。只有用户消息里明确引用的路径（@、反引号或绝对路径）可以自己 read，验证命令（tsc/build/test/git diff）可以自己跑。'
+    leadExecute: (tool, kind) => '你是 Lead：不直接执行任务（' + tool + '）。你可以自己 read 的范围：用户消息里明确引用的路径，以及最近 3 个委派轮次里子 agent 读过或写过的文件——这类读用于核对结论，不计步数、可重复读。其余查信息/看代码 → 委派给 subagent 做只读调查；改代码/写文件 → 委派给 subagent 做执行任务（要产物与自检）。验证命令（tsc/build/test/git diff）可以自己跑。'
       + '\n可直接复制的委派模板（照抄填空，一行一个字段）：'
       + (kind === 'modify'
         ? '\nsubagent：name=exec-<做什么>；goal=<要改什么>；ctx=<文件:行、入口指针、约束>；acceptance=<测试命令与通过条件>；output=<改动文件 + diff --stat>'
@@ -86,7 +86,7 @@ const COPY = {
     writeBudget: (used, limit) => `This turn already wrote ${used} distinct files, hitting the per-prefix write limit of ${limit} per turn (resets next turn). Stop writing files and output a report: completed changes plus the remaining file list; the parent decides how to continue next turn.`,
     readBudget: (calls, files, callLimit, fileLimit) => `This turn's read budget: read/grep/glob have used ${calls} calls and read has covered ${files} distinct files (limit ${callLimit} calls / ${fileLimit} files, resets next turn); this call would exceed the limit. Output the conclusion or report the blocker now; do not keep exploring.`,
     readReminder: (step, calls, files, remaining) => `Read-budget reminder (step ${step}: ${files} distinct files read, ${calls} calls, ${remaining} steps left): if you are still exploring, stop and report conclusion / evidence / open items / blockers; if you are finishing, continue to completion.`,
-    leadExecute: (tool, kind) => 'You are the Lead: do not execute tasks directly (' + tool + '). To inspect information or read code → dispatch a subagent for read-only investigation; to change code or write files → dispatch a subagent for execution (artifact and self-check required). Only paths the user explicitly referenced in their message (@, backticks, or absolute paths) may be read by you, and verification commands (tsc/build/test/git diff) may be run by you.'
+    leadExecute: (tool, kind) => 'You are the Lead: do not execute tasks directly (' + tool + '). You may read paths the user explicitly referenced, plus any file a delegated agent read or wrote in the last three delegation turns — those reads verify its report, cost no step, and may be repeated. Everything else — inspecting code or gathering facts — dispatch to a subagent for read-only investigation; changing code or writing files — dispatch to a subagent for execution (artifact and self-check required). Verification commands (tsc/build/test/git diff) may be run by you.'
       + '\nCopy-paste delegation template (fill in the placeholders):'
       + (kind === 'modify'
         ? '\nsubagent: name=exec-<what to do>; goal=<what to change>; ctx=<file:line, entry points, constraints>; acceptance=<test command and pass condition>; output=<changed files + diff --stat>'
@@ -255,12 +255,7 @@ function firstNonEmptyString(...values) {
 }
 
 // win32 lower-casing after resolve keeps a.ts / .\a.ts / A.TS one file.
-function readPathOf(exec) {
-  if (exec?.name !== 'read') return undefined
-  const args = exec?.arguments
-  const raw = args !== null && typeof args === 'object'
-    ? firstNonEmptyString(args.file_path, args.filePath, args.path)
-    : ''
+function normalizePath(raw) {
   if (raw === '') return undefined
   try {
     const resolved = path.resolve(raw)
@@ -268,6 +263,40 @@ function readPathOf(exec) {
   } catch {
     return process.platform === 'win32' ? raw.toLowerCase() : raw
   }
+}
+
+function pathArgOf(exec) {
+  const args = exec?.arguments
+  if (args === null || typeof args !== 'object') return ''
+  return firstNonEmptyString(args.file_path, args.filePath, args.path)
+}
+
+function readPathOf(exec) {
+  if (exec?.name !== 'read') return undefined
+  return normalizePath(pathArgOf(exec))
+}
+
+function touchPathOf(exec) {
+  if (exec?.name !== 'read' && !WRITE_TOOLS.has(exec.name)) return undefined
+  return normalizePath(pathArgOf(exec))
+}
+
+// The Lead may read a path a delegated child itself read or wrote in one of the
+// last three delegation turns: that is verification, not execution. Any other
+// read stays delegated. Older turns are pruned so verification never grows into
+// a full session transcript.
+function isEvidenceRead(exec, agent, evidenceByParent) {
+  if (exec?.name !== 'read') return false
+  const sessionId = agent?.session?.id
+  if (sessionId === undefined) return false
+  const byTurn = evidenceByParent.get(sessionId)
+  if (byTurn === undefined || byTurn.size === 0) return false
+  const target = readPathOf(exec)
+  if (target === undefined) return false
+  for (const paths of byTurn.values()) {
+    if (paths.has(target)) return true
+  }
+  return false
 }
 
 // Fresh Set: a denied call must not mutate committed counters.
@@ -635,7 +664,7 @@ export function createConcurrencyLedger() {
   }
 }
 
-function refusalFor(ctx, exec, options, stepCounts, filesBySession, ledger, referencedPathsBySession, namesBySession, readBySession, text) {
+function refusalFor(ctx, exec, options, stepCounts, filesBySession, ledger, referencedPathsBySession, namesBySession, readBySession, evidenceByParent, text) {
   const agent = exec?.agent
   if (agent === undefined || options.enabled !== true) return undefined
 
@@ -717,14 +746,18 @@ function refusalFor(ctx, exec, options, stepCounts, filesBySession, ledger, refe
 
   const leadingTeam = isTeamLead(ctx, agent)
     || (options.scope === 'all' && delegationDepth(agent) === 0)
+  const evidenceRead = leadingTeam ? isEvidenceRead(exec, agent, evidenceByParent) : false
   if (leadingTeam && options.leadNoExecute && LEAD_BLOCKED_TOOLS.has(exec.name)) {
-    if (exec.name !== 'read' || !isUserReferencedRead(exec, agent, referencedPathsBySession)) {
+    if (exec.name !== 'read'
+      || (!isUserReferencedRead(exec, agent, referencedPathsBySession) && !evidenceRead)) {
       ctx.logger.info('[agent-guard] denied %s: team lead must delegate task execution', exec.name)
       return text('leadExecute', exec.name, WRITE_TOOLS.has(exec.name) ? 'modify' : 'inspect')
     }
   }
 
-  if (leadingTeam && options.leadStepBudget > 0 && !COORDINATION_TOOLS.has(exec.name)) {
+  if (leadingTeam && options.leadStepBudget > 0
+    && !COORDINATION_TOOLS.has(exec.name)
+    && !evidenceRead) {
     const sessionId = agent.session?.id
     const used = sessionId === undefined ? 0 : (stepCounts.get(sessionId) ?? 0)
     if (used > options.leadStepBudget) {
@@ -763,6 +796,9 @@ export function apply(ctx, config = {}) {
   const lastInjectedTurnBySession = new Map()
   const namesBySession = new Map()
   const readBySession = new Map()
+  const evidenceByParent = new Map()
+  const delegationByChild = new Map()
+  const turnBySession = new Map()
   const original = subagents?.startActivation
   if (typeof original !== 'function') {
     ctx.logger.warn('[agent-guard] subagents.startActivation is missing; start options are not overridden')
@@ -800,6 +836,9 @@ export function apply(ctx, config = {}) {
         )
         ledger.rememberChild(spec?.parent, activation?.childId)
         if (activation?.childId !== undefined && name !== '') namesBySession.set(activation.childId, name)
+        if (activation?.childId !== undefined && parentId !== undefined) {
+          delegationByChild.set(activation.childId, { parentId, turn: turnBySession.get(parentId) ?? 0 })
+        }
         if (reservation !== undefined) ledger.release(reservation)
         return activation
       } catch (error) {
@@ -822,8 +861,57 @@ export function apply(ctx, config = {}) {
     return toolCall.run({ token: reservationKey(exec), parentId: exec.agent?.session?.id }, () => next())
   })
 
+  const EVIDENCE_TURNS = 3
+  const addEvidence = (ownerId, turn, target) => {
+    if (ownerId === undefined) return
+    let byTurn = evidenceByParent.get(ownerId)
+    if (byTurn === undefined) {
+      byTurn = new Map()
+      evidenceByParent.set(ownerId, byTurn)
+    }
+    let paths = byTurn.get(turn)
+    if (paths === undefined) {
+      if (byTurn.size >= EVIDENCE_TURNS) {
+        let oldest
+        for (const key of byTurn.keys()) {
+          if (oldest === undefined || key < oldest) oldest = key
+        }
+        if (oldest !== undefined && turn <= oldest) return
+        if (oldest !== undefined) byTurn.delete(oldest)
+      }
+      paths = new Set()
+      byTurn.set(turn, paths)
+    }
+    paths.add(target)
+  }
+  const recordTouch = (exec) => {
+    const agent = exec?.agent
+    if (agent === undefined || agent === null) return
+    if (delegationDepth(agent) < 1) return
+    if (exec.name !== 'read' && !WRITE_TOOLS.has(exec.name)) return
+    const session = agent.session
+    if (session?.id === undefined) return
+    const target = touchPathOf(exec)
+    if (target === undefined) return
+    let delegation = delegationByChild.get(session.id)
+    if (delegation === undefined) {
+      const parentId = session.header?.parentSession
+      if (parentId === undefined) return
+      delegation = { parentId, turn: turnBySession.get(parentId) ?? 0 }
+    }
+    const seen = new Set()
+    while (delegation !== undefined) {
+      addEvidence(delegation.parentId, delegation.turn, target)
+      const parentId = delegation.parentId
+      if (seen.has(parentId)) break
+      seen.add(parentId)
+      delegation = delegationByChild.get(parentId)
+    }
+  }
+
   ctx.on('tools/result', (exec) => {
     if (CHILD_TOOLS.has(exec.name)) ledger.release(reservationKey(exec))
+    else recordTouch(exec)
   })
 
   ctx.on('subagent/end', (info) => {
@@ -831,6 +919,7 @@ export function apply(ctx, config = {}) {
     if (info?.id === undefined) return
     readBySession.delete(info.id)
     namesBySession.delete(info.id)
+    delegationByChild.delete(info.id)
   })
 
   ctx.on('agent/disposed', ({ agent }) => {
@@ -847,6 +936,8 @@ export function apply(ctx, config = {}) {
       stepCounts.set(id, 0)
       filesBySession.delete(id)
       readBySession.delete(id)
+      const turn = event.data?.turn
+      turnBySession.set(id, typeof turn === 'number' ? turn : (turnBySession.get(id) ?? 0) + 1)
     } else if (event.type === 'step/start') {
       stepCounts.set(id, (stepCounts.get(id) ?? 0) + 1)
     } else if (event.type === 'user/message' && event.data?.source?.kind === 'user') {
@@ -893,6 +984,9 @@ export function apply(ctx, config = {}) {
     lastInjectedTurnBySession.delete(session.id)
     namesBySession.delete(session.id)
     readBySession.delete(session.id)
+    evidenceByParent.delete(session.id)
+    delegationByChild.delete(session.id)
+    turnBySession.delete(session.id)
     ledger.clearParent(session.id)
     ledger.forgetChild(session.id)
   })
@@ -961,7 +1055,7 @@ export function apply(ctx, config = {}) {
   })
 
   ctx.on('tools/pre-execute', async (exec, next) => {
-    const reason = refusalFor(ctx, exec, resolveOptions(config), stepCounts, filesBySession, ledger, referencedPathsBySession, namesBySession, readBySession, text)
+    const reason = refusalFor(ctx, exec, resolveOptions(config), stepCounts, filesBySession, ledger, referencedPathsBySession, namesBySession, readBySession, evidenceByParent, text)
     if (reason !== undefined) return { kind: 'deny', reason }
     return next()
   }, { prepend: true })
