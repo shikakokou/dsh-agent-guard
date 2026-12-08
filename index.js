@@ -733,8 +733,6 @@ function refusalFor(ctx, exec, options, stepCounts, filesBySession, ledger, refe
     }
   }
 
-  // Reserve last: the synchronous reservation is visible to later pre-execute
-  // calls in the same step, and refused calls never hold a slot.
   if (CHILD_TOOLS.has(exec.name)
     && options.maxConcurrentChildren > 0
     && (options.scope === 'all' || isTeamLead(ctx, agent))) {
@@ -819,8 +817,6 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  // Carry the exact call token so startActivation consumes this call's
-  // reservation, not a sibling's.
   ctx.on('tools/execute', (exec, next) => {
     if (!CHILD_TOOLS.has(exec.name)) return next()
     return toolCall.run({ token: reservationKey(exec), parentId: exec.agent?.session?.id }, () => next())
@@ -865,8 +861,6 @@ export function apply(ctx, config = {}) {
       for (const referencedPath of extractReferencedPaths(text, cwd)) referenced.add(referencedPath)
     }
   })
-  // agent/pre-step returns the step's messages, so the reminder enters here; the
-  // turn number limits it to the first step.
   ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next()
     if (decision?.kind !== 'enter') return decision
@@ -924,14 +918,12 @@ export function apply(ctx, config = {}) {
     promptCtx.effect(() => promptCtx.systemPrompt.section({
       name: 'lead-scheduling',
       order: 10300,
-      // Empty text makes DSH drop the section.
       text: ({ agent }) => {
         if (agent === undefined || agent === null) return ''
         if (resolveOptions(config).enabled !== true) return ''
         return delegationDepth(agent) === 0 ? text('leadScheduling') : ''
       },
     }), 'agent-guard.leadScheduling()')
-    // Appended after retained history, not as a section, so the cached system-prompt prefix stays stable.
     const systemPrompt = promptCtx.systemPrompt
     try {
       const order = contractContextOrder(systemPrompt)
