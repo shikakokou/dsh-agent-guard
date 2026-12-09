@@ -34,7 +34,15 @@ interface ModelSelectionProjection {
   lastUsed?: ModelSelectionView
 }
 
-type MessageKey = '' | 'saved' | 'saveRefused'
+type MessageKey = '' | 'saved' | 'saveRefused' | 'restoredDefaults'
+
+function cloneDefaults(): GuardConfig {
+  const budgets: GuardConfig['budgets'] = {}
+  for (const [prefix, budget] of Object.entries(DEFAULT_GUARD.budgets)) {
+    budgets[prefix] = { ...budget, reminders: [...budget.reminders] }
+  }
+  return { ...DEFAULT_GUARD, budgets }
+}
 
 interface PanelProps extends SlotProps {
   form: ConfigForm<GuardConfig>
@@ -744,9 +752,28 @@ function GuardDock(props: PanelProps): React.ReactElement {
                 type="button"
                 className="ag-btn"
                 disabled={!dirty || saving}
-                onClick={() => { setDraft({ ...DEFAULT_GUARD }); setMessageKey('') }}
+                title={t('resetHint')}
+                onClick={() => { setDraft(null); setMessageKey('') }}
               >
                 {t('reset')}
+              </button>
+              <button
+                type="button"
+                className="ag-btn"
+                disabled={saving || !editable}
+                title={t('restoreDefaultsHint')}
+                onClick={() => {
+                  const defaults = cloneDefaults()
+                  if (JSON.stringify(defaults) === JSON.stringify(stored)) {
+                    setDraft(null)
+                    setMessageKey('')
+                    return
+                  }
+                  setDraft(defaults)
+                  setMessageKey('restoredDefaults')
+                }}
+              >
+                {t('restoreDefaults')}
               </button>
               <span className="ag-msg">{messageKey === '' ? '' : t(messageKey)}</span>
             </div>

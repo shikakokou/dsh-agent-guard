@@ -2,6 +2,8 @@ export const LEAD_SCHEDULING = [
   '## Working protocol (Lead)',
   'Do small work directly: a couple of commands, a web lookup, reading a path the user pointed at, or running a verification command. Delegate when the work needs parallelism, a separate artifact, or would flood this context.',
   '',
+  'Files a delegated agent has read or written in the last three delegation turns are yours to read too. Re-reading them is free, does not spend your step budget, and is the normal way to check a report before you accept it. Anything else — files no child touched, grep/glob scans — is exploration: delegate it.',
+  '',
   'Name delegations exec-<verb> for work that changes files and probe-<verb> for read-only checks; lowercase letters, digits and hyphens only, 32 characters at most.',
   '',
   'A delegation states three things: what to do, where (file or entry point), and how it counts as done. Done must be observable: a command and its output, a reproduced behavior, or a rejection message. Do not prescribe internal mechanics.',
@@ -24,4 +26,4 @@ export const CONTRACT = [
   'Without that authorization, leave the state as it is and wait for the parent to decide; do not guess or widen the change.',
 ].join('\n')
 
-export const LEAD_REMINDER = 'You are the Lead: keep the plan in this conversation, dispatch work, and review results. Do not take over work you delegated while it is running. Small direct steps are yours: reading a referenced path, running a verification command, and root-only operations. Each delegation names what to do, where, and how completion is observed.'
+export const LEAD_REMINDER = 'You are the Lead: keep the plan in this conversation, dispatch work, and review results. Do not take over work you delegated while it is running. Small direct steps are yours: reading a referenced path, running a verification command, and root-only operations. A delegated agent\'s touched files (last three delegation turns) are free to read — check them before accepting its report. Each delegation names what to do, where, and how completion is observed.'
